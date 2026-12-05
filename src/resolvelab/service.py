@@ -143,7 +143,8 @@ class SupportService:
         base: Result = {
             "order_id": order["id"],
             "reason": reason,
-            "auto_approve_limit_cents": self._policy.auto_approve_refund_limit_cents,
+            # The approval limit is deliberately not returned here: shown next to the maximum, it
+            # anchored a small model on refunding exactly the limit. issue_refund enforces it.
             "non_refundable_items": non_refundable,
         }
 

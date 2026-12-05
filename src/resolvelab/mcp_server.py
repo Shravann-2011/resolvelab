@@ -44,15 +44,16 @@ def build_server(service: SupportService) -> _Server:
     @mcp.tool()
     def check_refund_eligibility(order_id: str, customer_email: str, reason: Reason) -> dict:
         """Check whether an order can be refunded for a given reason WITHOUT issuing anything.
-        Returns eligible true/false, a reason_code, the maximum refundable amount in cents, and
-        the auto-approve limit. Always call this before issue_refund."""
+        Returns eligible true/false, a reason_code, and the maximum refundable amount in cents.
+        Always call this before issue_refund."""
         return service.check_refund_eligibility(order_id, customer_email, reason)
 
     @mcp.tool()
     def issue_refund(order_id: str, customer_email: str, amount_cents: int, reason: Reason) -> dict:
-        """Refund an amount (in cents) on an order. Refused if the order is not eligible or the
-        amount is too high. Amounts above the auto-approve limit are held as 'pending_approval'
-        for a human and no money moves; tell the customer that honestly."""
+        """Refund an amount (in cents) on an order: the full amount the customer is owed, as one
+        refund. Refused if the order is not eligible or the amount is too high. Large refunds are
+        held as 'pending_approval' for a human and no money moves; that is expected, so tell the
+        customer honestly and never lower or split the amount to avoid it."""
         return service.issue_refund(order_id, customer_email, amount_cents, reason)
 
     @mcp.tool()
