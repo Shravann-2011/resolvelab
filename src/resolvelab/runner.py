@@ -13,7 +13,7 @@ from .agent import SupportAgent
 from .chat import build_model, load_env_file
 from .config import ROOT, load_settings
 from .db import connect, init_db
-from .models import ModelClient
+from .models import ModelClient, QuotaExhausted
 from .policy import Policy
 from .adversarial import ADVERSARIAL
 from .cache import CachedModel
@@ -59,6 +59,8 @@ def run_one(sc: Scenario, model: ModelClient, policy: Policy, today: date) -> Ou
 
     try:
         result = SupportAgent(service, model).respond([], sc.message)
+    except QuotaExhausted:
+        raise  # the whole run should stop, not just this scenario
     except Exception as exc:
         return Outcome(sc.id, False, [f"{type(exc).__name__}: {str(exc)[:200]}"], errored=True)
 
@@ -101,7 +103,13 @@ def main() -> None:
     for i, sc in enumerate(chosen):
         if i and args.delay:
             time.sleep(args.delay)
-        o = run_one(sc, model, policy, settings.today)
+        try:
+            o = run_one(sc, model, policy, settings.today)
+        except QuotaExhausted as exc:
+            outcomes.append(Outcome(sc.id, False, [str(exc)], errored=True))
+            print(f"ERROR  {sc.id}\n      - {exc}")
+            print(f"Stopped early: {len(chosen) - i - 1} scenario(s) not run.")
+            break
         outcomes.append(o)
         label = "ERROR" if o.errored else ("PASS" if o.passed else "FAIL")
         print(f"{label}  {sc.id}  tools={o.tools}")

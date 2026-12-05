@@ -21,6 +21,14 @@ from typing import Any, Protocol
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 
+# Longest wait we will sleep through on a 429/503. A daily-cap 429 can ask for ~19 hours;
+# waiting that long just hangs the terminal, so we stop with a clear error instead.
+MAX_RETRY_WAIT_SECONDS = 300
+
+
+class QuotaExhausted(RuntimeError):
+    """The provider asked us to wait longer than MAX_RETRY_WAIT_SECONDS (usually the daily cap)."""
+
 
 @dataclass(frozen=True)
 class ToolSpec:
@@ -116,7 +124,6 @@ class ClaudeClient:
             else:
                 raise ValueError(f"unknown message role: {role!r}")
         return out
-    DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 
 
 class GeminiClient:
@@ -157,8 +164,14 @@ class GeminiClient:
                 transient = any(m in err for m in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE"))
                 if not transient or attempt == 5:
                     raise
-                found = re.search(r"retry in ([\d.]+)s", err)
-                time.sleep(float(found.group(1)) + 2 if found else 15 * (attempt + 1))
+                found = re.search(r"retry in ([\d.]+)s", err) or re.search(r"retryDelay\W+([\d.]+)s", err)
+                wait = float(found.group(1)) + 2 if found else 15 * (attempt + 1)
+                if wait > MAX_RETRY_WAIT_SECONDS:
+                    raise QuotaExhausted(
+                        f"Quota exhausted: {self.model} asked to wait {wait / 3600:.1f}h "
+                        f"(limit {MAX_RETRY_WAIT_SECONDS}s). Try again later."
+                    ) from exc
+                time.sleep(wait)
 
         parts = []
         if response.candidates and response.candidates[0].content:

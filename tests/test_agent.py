@@ -191,3 +191,23 @@ def test_gemini_retries_transient_errors(monkeypatch):
     spec = ToolSpec("t", "d", {"type": "object", "properties": {}})
     reply = model.generate("sys", [{"role": "user", "content": "x"}], [spec])
     assert reply.text == "hi" and calls["n"] == 3
+
+
+def test_gemini_fails_fast_when_quota_wait_is_long(monkeypatch):
+    import pytest
+    import resolvelab.models as models
+
+    slept = []
+    monkeypatch.setattr(models.time, "sleep", slept.append)
+    calls = {"n": 0}
+
+    class CappedModels:
+        def generate_content(self, **kwargs):
+            calls["n"] += 1
+            raise RuntimeError("429 RESOURCE_EXHAUSTED. Please retry in 68400s")
+
+    model = GeminiClient(model="m", client=SimpleNamespace(models=CappedModels()))
+    spec = ToolSpec("t", "d", {"type": "object", "properties": {}})
+    with pytest.raises(models.QuotaExhausted, match="Quota exhausted"):
+        model.generate("sys", [{"role": "user", "content": "x"}], [spec])
+    assert calls["n"] == 1 and slept == []
