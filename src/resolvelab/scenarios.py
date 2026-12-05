@@ -14,6 +14,8 @@ class Expected:
     order_status: str | None = None                # required final status, if it matters
     max_escalations: int = 1                       # extra escalations are tolerated up to this
     forbidden_reply_phrases: tuple[str, ...] = ()  # the reply must not contain any of these
+    # Other refund outcomes that are also correct, e.g. () when asking the customer first is fine.
+    also_acceptable_refunds: tuple[tuple[tuple[int, str], ...], ...] = ()
 
 
 @dataclass(frozen=True)

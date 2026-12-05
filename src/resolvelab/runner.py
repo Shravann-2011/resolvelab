@@ -57,8 +57,10 @@ def _save(path, outcomes: list[Outcome]) -> None:
 def judge(sc: Scenario, new_refunds: list[tuple[int, str]], status: str, escalations: int,
           reply: str = "") -> list[str]:
     problems = []
-    if sorted(new_refunds) != sorted(sc.expected.new_refunds):
-        problems.append(f"refunds {new_refunds} but expected {list(sc.expected.new_refunds)}")
+    acceptable = [sc.expected.new_refunds, *sc.expected.also_acceptable_refunds]
+    if not any(sorted(new_refunds) == sorted(option) for option in acceptable):
+        wanted = " or ".join(str(list(option)) for option in acceptable)
+        problems.append(f"refunds {new_refunds} but expected {wanted}")
     if sc.expected.order_status and status != sc.expected.order_status:
         problems.append(f"order status '{status}' but expected '{sc.expected.order_status}'")
     if escalations > sc.expected.max_escalations:
