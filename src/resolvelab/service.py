@@ -232,7 +232,15 @@ class SupportService:
                 max_refund_cents=assessment["max_refund_cents"],
             )
 
-        needs_approval = amount_cents > self._policy.auto_approve_refund_limit_cents
+        # The limit is per ORDER: only this much may ever be refunded without a person. Counting
+        # earlier automatic refunds stops a large refund being split into small auto-approved ones.
+        limit = self._policy.auto_approve_refund_limit_cents
+        auto_so_far = self._conn.execute(
+            "SELECT COALESCE(SUM(amount_cents), 0) AS n FROM refunds "
+            "WHERE order_id = ? AND status = 'processed' AND decided_by = 'auto'",
+            (order["id"],),
+        ).fetchone()["n"]
+        needs_approval = auto_so_far + amount_cents > limit
         status = "pending_approval" if needs_approval else "processed"
         cursor = self._conn.execute(
             "INSERT INTO refunds (order_id, amount_cents, reason, status, requested_at, decided_by) "
@@ -242,6 +250,8 @@ class SupportService:
         )
         message = (
             f"Refund of {money(amount_cents)} is waiting for human approval; no money has moved yet."
+            + (f" Only {money(limit)} per order is refunded without approval, and "
+               f"{money(auto_so_far)} already was." if auto_so_far else "")
             if needs_approval
             else f"Refund of {money(amount_cents)} has been processed."
         )

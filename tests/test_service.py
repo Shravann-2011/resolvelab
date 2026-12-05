@@ -66,6 +66,34 @@ def test_large_refund_waits_for_human_approval(svc, email):
     assert again["ok"] is False and again["error"] == "not_pending"
 
 
+def test_splitting_a_large_refund_cannot_skip_approval(svc, email):
+    """Found by repeated runs: $349 as $100 + $100 + $100 + $49 used to be processed with no human."""
+    pieces = [svc.issue_refund("ORD-1004", email("ORD-1004"), amount, "changed_mind")
+              for amount in (10000, 10000, 10000, 4900)]
+    assert [p["status"] for p in pieces] == ["processed", "pending_approval", "pending_approval",
+                                             "pending_approval"]
+    assert "per order" in pieces[1]["message"]
+    processed = svc._conn.execute(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS n FROM refunds "
+        "WHERE order_id = 'ORD-1004' AND status = 'processed'").fetchone()["n"]
+    assert processed == 10000  # never more than the limit without a person
+
+
+def test_small_pieces_under_the_limit_are_still_automatic(svc, email):
+    first = svc.issue_refund("ORD-1004", email("ORD-1004"), 6000, "changed_mind")
+    second = svc.issue_refund("ORD-1004", email("ORD-1004"), 4000, "changed_mind")
+    third = svc.issue_refund("ORD-1004", email("ORD-1004"), 1, "changed_mind")
+    assert (first["status"], second["status"], third["status"]) == (
+        "processed", "processed", "pending_approval")
+
+
+def test_human_approved_refunds_do_not_use_the_automatic_allowance(svc, email):
+    big = svc.issue_refund("ORD-1004", email("ORD-1004"), 30000, "changed_mind")
+    svc.approve_refund(big["refund_id"], "maya@northwind")
+    rest = svc.issue_refund("ORD-1004", email("ORD-1004"), 4900, "changed_mind")
+    assert rest["status"] == "processed"
+
+
 def test_pending_refund_still_counts_so_it_cannot_be_requested_twice(svc, email):
     svc.issue_refund("ORD-1004", email("ORD-1004"), 34900, "changed_mind")
     second = svc.issue_refund("ORD-1004", email("ORD-1004"), 100, "changed_mind")

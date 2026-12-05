@@ -80,7 +80,7 @@ Gold members get {gold} extra days on every window. Silver members get {silver} 
 Items in these categories are final sale and are never refundable: {final_sale}. If an order mixes final sale and regular items, only the regular items can be refunded.
 
 ## Refund approval limits
-Refunds up to {money(self.auto_approve_refund_limit_cents)} are processed immediately. Refunds above {money(self.auto_approve_refund_limit_cents)} are held for human approval and no money moves until a person approves. The total refunded on an order can never exceed the price of its refundable items.
+Up to {money(self.auto_approve_refund_limit_cents)} per order is refunded immediately. Anything that would take an order's automatic refunds above {money(self.auto_approve_refund_limit_cents)} is held for human approval, whether it is asked for at once or in parts, and no money moves until a person approves. Do not split a refund into smaller amounts to avoid approval. The total refunded on an order can never exceed the price of its refundable items.
 
 ## Order cancellations
 An order can be cancelled only while its status is one of: {cancel}. Shipped, delivered, or already cancelled orders cannot be cancelled.
