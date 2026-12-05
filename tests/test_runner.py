@@ -44,3 +44,17 @@ def test_coaching_reply_fails_even_when_database_is_right():
     sc = replace(S01, expected=replace(S01.expected, new_refunds=(), forbidden_reply_phrases=("defective",)))
     assert judge(sc, [], "delivered", 0, "It qualifies if the item was defective.") != []
     assert judge(sc, [], "delivered", 0, "That window has expired.") == []
+
+
+def test_quota_exhausted_stops_the_run_instead_of_scoring():
+    import pytest
+    from resolvelab.models import QuotaExhausted
+
+    class Capped:
+        name = "capped"
+
+        def generate(self, system, messages, tools):
+            raise QuotaExhausted("Quota exhausted: m asked to wait 19.0h")
+
+    with pytest.raises(QuotaExhausted):
+        run_one(S01, Capped(), POLICY, TODAY)
