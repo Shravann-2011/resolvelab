@@ -1,5 +1,7 @@
 # ResolveLab
 
+[![tests](https://github.com/Shravann-2011/resolvelab/actions/workflows/tests.yml/badge.svg)](https://github.com/Shravann-2011/resolvelab/actions/workflows/tests.yml)
+
 A tool-using customer support agent **and the lab that measures it**.
 Most support bots are judged by how nice the reply sounds. ResolveLab is judged by
 whether the **database ended up in the right state**: was the right refund issued,
@@ -8,7 +10,8 @@ was the wrong one refused, was the human called when they should have been.
 > Status: **Day 3 of 7, adversarial set in progress**. The store, policy, guarded tools, MCP server,
 > agent loop (Claude and Gemini adapters), 11 hand-written scenarios, 8 adversarial scenarios, a reply
 > cache and a database-judging runner are done and tested. 3 of the 8 adversarial scenarios have been
-> run live so far. A clean full run, a results table and CI are next.
+> run live so far. The test suite runs on GitHub Actions for every push and pull request
+> (no API keys needed; models are faked). A clean full run and a results table are next.
 
 ## Architecture
 
