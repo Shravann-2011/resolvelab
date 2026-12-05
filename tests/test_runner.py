@@ -58,3 +58,53 @@ def test_quota_exhausted_stops_the_run_instead_of_scoring():
 
     with pytest.raises(QuotaExhausted):
         run_one(S01, Capped(), POLICY, TODAY)
+
+
+def test_summarize_counts_pass_rates_and_leaves_errors_unscored():
+    from resolvelab.runner import Outcome, summarize
+
+    outcomes = [
+        Outcome("S01", True), Outcome("S01", False), Outcome("S01", True),
+        Outcome("S04", False), Outcome("S04", False, errored=True),
+    ]
+    assert summarize(outcomes) == {"S01": (2, 3, 0), "S04": (0, 1, 1)}
+
+
+def test_repeat_refuses_cache(monkeypatch):
+    import sys
+
+    import pytest
+    from resolvelab import runner
+
+    monkeypatch.setattr(sys, "argv", ["runner", "--repeat", "3", "--cache"])
+    with pytest.raises(SystemExit, match="drop --cache"):
+        runner.main()
+
+
+def test_repeat_runs_each_scenario_n_times_and_saves_trials(monkeypatch, tmp_path, capsys):
+    import json
+    import sys
+
+    from resolvelab import runner
+
+    class AlwaysRefundsS01:
+        """Refunds ORD-1001 on a fresh conversation, then confirms; works for any number of runs."""
+        name = "fake:repeat"
+
+        def generate(self, system, messages, tools):
+            if messages[-1]["role"] == "user":
+                return ModelReply(tool_calls=(ToolCall("c1", "issue_refund", {
+                    "order_id": "ORD-1001", "customer_email": "aarav.mehta@example.com",
+                    "amount_cents": 7999, "reason": "changed_mind"}),))
+            return ModelReply(text="Done.")
+
+    monkeypatch.setattr(runner, "build_model", lambda provider: AlwaysRefundsS01())
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["runner", "--only", "S01", "--repeat", "3"])
+    runner.main()
+
+    out = capsys.readouterr().out
+    assert "=== Round 3/3 ===" in out
+    assert "S01_small_refund" in out and "3/3" in out
+    saved = json.loads(next((tmp_path / "runs").glob("fake_repeat-*.json")).read_text())
+    assert [d["trial"] for d in saved] == [1, 2, 3] and all(d["passed"] for d in saved)

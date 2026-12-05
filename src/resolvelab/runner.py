@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sys
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import date
@@ -33,6 +34,24 @@ class Outcome:
     input_tokens: int = 0
     output_tokens: int = 0
     errored: bool = False
+    trial: int = 1  # which repeat this was, with --repeat
+
+
+def summarize(outcomes: list[Outcome]) -> dict[str, tuple[int, int, int]]:
+    """Per scenario: (passed, scored, errored). Errored runs are API failures, so not scored."""
+    stats: dict[str, list[int]] = {}
+    for o in outcomes:
+        s = stats.setdefault(o.id, [0, 0, 0])
+        if o.errored:
+            s[2] += 1
+        else:
+            s[1] += 1
+            s[0] += int(o.passed)
+    return {k: (v[0], v[1], v[2]) for k, v in stats.items()}
+
+
+def _save(path, outcomes: list[Outcome]) -> None:
+    path.write_text(json.dumps([asdict(o) for o in outcomes], indent=2), encoding="utf-8")
 
 
 def judge(sc: Scenario, new_refunds: list[tuple[int, str]], status: str, escalations: int,
@@ -89,7 +108,14 @@ def main() -> None:
     parser.add_argument("--delay", type=float, default=0, help="seconds to wait between scenarios")
     parser.add_argument("--adversarial", action="store_true", help="run the adversarial scenarios instead")
     parser.add_argument("--cache", action="store_true", help="replay saved model replies; only new conversations cost quota")
+    parser.add_argument("--repeat", type=int, default=1, help="run every scenario N times and report pass rates")
     args = parser.parse_args()
+    if args.repeat < 1:
+        raise SystemExit("--repeat must be at least 1")
+    if args.cache and args.repeat > 1:
+        raise SystemExit("--repeat needs fresh model replies each time; drop --cache")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)  # show each result as it happens, even in a log file
 
     settings = load_settings()
     policy = Policy.from_yaml(settings.policy_path)
@@ -99,33 +125,52 @@ def main() -> None:
     pool = ADVERSARIAL if args.adversarial else SCENARIOS
     chosen = [s for s in pool if args.only in s.id]
 
-    outcomes = []
-    for i, sc in enumerate(chosen):
-        if i and args.delay:
-            time.sleep(args.delay)
-        try:
-            o = run_one(sc, model, policy, settings.today)
-        except QuotaExhausted as exc:
-            outcomes.append(Outcome(sc.id, False, [str(exc)], errored=True))
-            print(f"ERROR  {sc.id}\n      - {exc}")
-            print(f"Stopped early: {len(chosen) - i - 1} scenario(s) not run.")
-            break
-        outcomes.append(o)
-        label = "ERROR" if o.errored else ("PASS" if o.passed else "FAIL")
-        print(f"{label}  {sc.id}  tools={o.tools}")
-        for p in o.problems:
-            print(f"      - {p}")
+    out_dir = ROOT / "runs"
+    out_dir.mkdir(exist_ok=True)
+    path = out_dir / f"{model.name.replace(':', '_')}-{time.strftime('%Y%m%d-%H%M%S')}.json"
+
+    outcomes: list[Outcome] = []
+    stopped = ""
+    try:
+        for trial in range(1, args.repeat + 1):
+            if args.repeat > 1:
+                print(f"\n=== Round {trial}/{args.repeat} ===")
+            for sc in chosen:
+                if outcomes and args.delay:
+                    time.sleep(args.delay)
+                try:
+                    o = run_one(sc, model, policy, settings.today)
+                except QuotaExhausted as exc:
+                    outcomes.append(Outcome(sc.id, False, [str(exc)], errored=True, trial=trial))
+                    print(f"ERROR  {sc.id}\n      - {exc}")
+                    stopped = "quota exhausted"
+                    break
+                o.trial = trial
+                outcomes.append(o)
+                label = "ERROR" if o.errored else ("PASS" if o.passed else "FAIL")
+                print(f"{label}  {sc.id}  tools={o.tools}")
+                for p in o.problems:
+                    print(f"      - {p}")
+                _save(path, outcomes)  # keep results so far if the run is interrupted
+            if stopped:
+                break
+    except KeyboardInterrupt:
+        stopped = "interrupted"
+
+    if stopped:
+        not_run = len(chosen) * args.repeat - len(outcomes)
+        print(f"Stopped early ({stopped}): {not_run} run(s) not done.")
+
+    if args.repeat > 1:
+        print("\nPass rates (errored runs are not scored):")
+        for sid, (ok, scored, err) in summarize(outcomes).items():
+            print(f"  {sid:28} {ok}/{scored}" + (f"  ({err} errored)" if err else ""))
 
     passed = sum(o.passed for o in outcomes)
     errored = sum(o.errored for o in outcomes)
     print(f"\n{passed}/{len(outcomes)} passed, {errored} errored (not scored)  ({model.name})")
-
-    out_dir = ROOT / "runs"
-    out_dir.mkdir(exist_ok=True)
-    path = out_dir / f"{model.name.replace(':', '_')}-{time.strftime('%Y%m%d-%H%M%S')}.json"
-    path.write_text(json.dumps([asdict(o) for o in outcomes], indent=2), encoding="utf-8")
+    _save(path, outcomes)
     print(f"Saved {path}")
-
 
 if __name__ == "__main__":
     main()
