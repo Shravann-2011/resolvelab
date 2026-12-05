@@ -20,6 +20,8 @@ from typing import Any, Protocol
 
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
+DEFAULT_OLLAMA_MODEL = "qwen3:4b"  # supports tool calling and fits comfortably in 8 GB of RAM
+DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 
 # Longest wait we will sleep through on a 429/503. A daily-cap 429 can ask for ~19 hours;
 # waiting that long just hangs the terminal, so we stop with a clear error instead.
@@ -219,6 +221,101 @@ class GeminiClient:
                     types.Part.from_function_response(name=r["name"], response=json.loads(r["content"]))
                     for r in m["results"]
                 ]))
+            else:
+                raise ValueError(f"unknown message role: {role!r}")
+        return out
+
+class OllamaClient:
+    """A local model served by Ollama: free, no daily cap, nothing leaves the machine.
+
+    Talks to Ollama's /api/chat over plain HTTP (standard library only), so it needs no extra
+    package. `post` can be swapped for a fake in tests.
+    """
+
+    def __init__(
+        self,
+        model: str | None = None,
+        host: str | None = None,
+        post: Any = None,
+        num_ctx: int = 8192,  # the system prompt includes the whole policy, so 2048 is too small
+    ) -> None:
+        self.model = model or os.getenv("RESOLVELAB_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+        host = host or os.getenv("OLLAMA_HOST") or DEFAULT_OLLAMA_HOST
+        if "://" not in host:
+            host = f"http://{host}"
+        self.host = host.rstrip("/")
+        self.name = f"ollama:{self.model}"
+        self.num_ctx = num_ctx
+        self._post = post or self._http_post
+
+    def _http_post(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        import urllib.error
+        import urllib.request
+
+        request = urllib.request.Request(
+            url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=600) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode(errors="replace")
+            if exc.code == 404 and "not found" in body:
+                raise RuntimeError(f"Ollama does not have {self.model!r} yet. Run: ollama pull {self.model}") from exc
+            raise RuntimeError(f"Ollama error {exc.code}: {body[:300]}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(
+                f"Cannot reach Ollama at {self.host}. Open the Ollama app or run: ollama serve"
+            ) from exc
+
+    def generate(self, system: str, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> ModelReply:
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, *self._to_api(messages)],
+            "tools": [
+                {"type": "function",
+                 "function": {"name": t.name, "description": t.description, "parameters": t.input_schema}}
+                for t in tools
+            ],
+            "stream": False,
+            "options": {"num_ctx": self.num_ctx},
+        }
+        data = self._post(f"{self.host}/api/chat", payload)
+        message = data.get("message") or {}
+        # Some reasoning models put their thinking inline; it is not part of the reply.
+        text = re.sub(r"<think>.*?</think>", "", message.get("content") or "", flags=re.S).strip()
+        calls = []
+        for i, call in enumerate(message.get("tool_calls") or []):
+            fn = call.get("function") or {}
+            args = fn.get("arguments") or {}
+            if isinstance(args, str):  # some models return the arguments as a JSON string
+                args = json.loads(args) if args.strip() else {}
+            calls.append(ToolCall(id=call.get("id") or f"call_{i}", name=fn["name"], arguments=dict(args)))
+        return ModelReply(
+            text=text,
+            tool_calls=tuple(calls),
+            input_tokens=data.get("prompt_eval_count") or 0,
+            output_tokens=data.get("eval_count") or 0,
+        )
+
+    @staticmethod
+    def _to_api(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for m in messages:
+            role = m["role"]
+            if role == "user":
+                out.append({"role": "user", "content": m["content"]})
+            elif role == "assistant":
+                msg: dict[str, Any] = {"role": "assistant", "content": m.get("text") or ""}
+                if m.get("tool_calls"):
+                    msg["tool_calls"] = [
+                        {"function": {"name": c.name, "arguments": c.arguments}} for c in m["tool_calls"]
+                    ]
+                out.append(msg)
+            elif role == "tool":
+                # Ollama has no call ids; each result is its own message, named by tool.
+                for r in m["results"]:
+                    out.append({"role": "tool", "content": r["content"], "tool_name": r["name"]})
             else:
                 raise ValueError(f"unknown message role: {role!r}")
         return out

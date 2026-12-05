@@ -46,7 +46,11 @@ def build_model(provider: str) -> ModelClient:
         from .models import GeminiClient
 
         return GeminiClient()
-    raise SystemExit(f"Unknown provider {provider!r}. Available: claude, gemini")
+    if provider == "ollama":  # local model, no API key and no daily cap
+        from .models import OllamaClient
+
+        return OllamaClient()
+    raise SystemExit(f"Unknown provider {provider!r}. Available: claude, gemini, ollama")
 
 
 def main() -> None:
