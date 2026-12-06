@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from .mcp_server import INSTRUCTIONS, build_server
 from .models import ModelClient, ToolCall, ToolSpec
@@ -83,8 +83,16 @@ class SupportAgent:
         self.tools = tool_specs(service)
         self._allowed = {t.name for t in self.tools}
 
-    def respond(self, history: list[dict[str, Any]], user_text: str) -> TurnResult:
-        """Handle one customer message. `history` is extended in place."""
+    def respond(
+        self,
+        history: list[dict[str, Any]],
+        user_text: str,
+        on_tool: Callable[[ToolTrace], None] | None = None,
+    ) -> TurnResult:
+        """Handle one customer message. `history` is extended in place.
+
+        `on_tool` is called after each tool runs, so a UI can show calls as they happen.
+        """
         history.append({"role": "user", "content": user_text})
         result = TurnResult()
         for _ in range(self._max_steps):
@@ -103,7 +111,10 @@ class SupportAgent:
             outcomes = []
             for call in reply.tool_calls:
                 outcome = self._execute(call)
-                result.tool_traces.append(ToolTrace(call.name, call.arguments, outcome))
+                trace = ToolTrace(call.name, call.arguments, outcome)
+                result.tool_traces.append(trace)
+                if on_tool:
+                    on_tool(trace)
                 outcomes.append(
                     {"id": call.id, "name": call.name, "content": json.dumps(outcome, default=str)}
                 )

@@ -1,4 +1,4 @@
-.PHONY: setup seed test mcp
+.PHONY: setup seed test mcp web
 
 setup:
 	python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
@@ -11,3 +11,6 @@ test:
 
 mcp:
 	python -m resolvelab.mcp_server
+
+web:
+	python -m resolvelab.web
