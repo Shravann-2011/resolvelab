@@ -341,6 +341,27 @@ class SupportService:
             "SELECT * FROM refunds WHERE status = 'pending_approval' ORDER BY id").fetchall()
         return [dict(r) for r in rows]
 
+    def snapshot(self, audit_limit: int = 12) -> dict[str, Any]:
+        """Orders, refunds, escalations and recent audit rows, read together under the lock."""
+        with self._lock:
+            orders = self._conn.execute(
+                """SELECT o.id, o.status, o.delivered_on, c.name AS customer, c.email, c.tier,
+                          (SELECT COALESCE(SUM(qty * unit_price_cents), 0) FROM order_items i
+                           WHERE i.order_id = o.id) AS total_cents,
+                          (SELECT group_concat(name, ', ') FROM order_items i
+                           WHERE i.order_id = o.id) AS items
+                   FROM orders o JOIN customers c ON c.id = o.customer_id ORDER BY o.id"""
+            ).fetchall()
+            refunds = self._conn.execute("SELECT * FROM refunds ORDER BY id").fetchall()
+            escalations = self._conn.execute("SELECT * FROM escalations ORDER BY id").fetchall()
+            audit = self.audit_trail(audit_limit)
+        return {
+            "orders": [dict(r) for r in orders],
+            "refunds": [dict(r) for r in refunds],
+            "escalations": [dict(r) for r in escalations],
+            "audit": audit,
+        }
+
     def audit_trail(self, limit: int = 100) -> list[dict[str, Any]]:
         rows = self._conn.execute(
             "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()

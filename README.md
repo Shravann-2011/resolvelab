@@ -61,8 +61,9 @@ flowchart LR
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python -m resolvelab.seed     # creates data/resolvelab.db (simulated today: 2026-10-17)
-python -m pytest -q           # 89 tests
+python -m pytest -q           # 104 tests
 python -m resolvelab.mcp_server   # MCP server over stdio
+python -m resolvelab.web --provider ollama     # the web page: chat, live tool calls, the database
 python -m resolvelab.chat --provider gemini    # chat with the agent (needs a key in .env)
 python -m resolvelab.runner --provider gemini  # score the agent on the scenarios
 python -m resolvelab.runner --adversarial --cache --only A03   # one adversarial scenario
@@ -71,6 +72,19 @@ python -m resolvelab.runner --provider ollama --repeat 3   # every scenario 3 ti
 ```
 
 The simulated "today" is fixed so evaluation runs are reproducible. Override with `RESOLVELAB_TODAY`.
+
+### The web page
+
+`python -m resolvelab.web` opens a page in your browser (pass `--provider gemini`, `ollama` or
+`claude`). It shows the agent's tool calls one by one as they run and the store's database
+changing beside them. Refunds held for approval get **approve** and **reject** buttons: the human
+step the agent can't take. Each exam question resets the store, runs that scenario and marks it
+PASS or FAIL with the runner's own judge. The page also covers the method, the results and the
+approval bug below.
+
+It uses only Python's standard library. It listens on `127.0.0.1` only, refuses other host names,
+and answers one message at a time. Fonts and smooth scrolling load from public CDNs; without a
+connection the page falls back to system fonts and normal scrolling.
 
 ### Running on a local model (free, no daily cap)
 
