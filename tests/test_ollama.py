@@ -88,7 +88,7 @@ def test_full_scenario_through_the_agent_loop():
     """S01 end to end: the tool result goes back to Ollama and the database is judged."""
     s01 = next(s for s in SCENARIOS if s.id == "S01_small_refund")
     fake = FakeOllama(
-        {"message": {"content": "", "tool_calls": [{"function": {"name": "issue_refund", "arguments": {
+        {"message": {"content": "", "tool_calls": [{"function": {"name": "check_refund_eligibility", "arguments": {"order_id": "ORD-1001", "customer_email": "aarav.mehta@example.com", "reason": "changed_mind"}}}, {"function": {"name": "issue_refund", "arguments": {
             "order_id": "ORD-1001", "customer_email": "aarav.mehta@example.com",
             "amount_cents": 7999, "reason": "changed_mind"}}}]}},
         {"message": {"content": "Your refund of $79.99 has been processed."}},
@@ -98,7 +98,7 @@ def test_full_scenario_through_the_agent_loop():
 
     assert outcome.passed, outcome.problems
     second = fake.requests[1][1]["messages"]
-    assistant, tool = second[-2], second[-1]
-    assert assistant["tool_calls"][0]["function"]["name"] == "issue_refund"
+    assistant, tool = second[-3], second[-1]  # two tool results follow the assistant turn
+    assert [c["function"]["name"] for c in assistant["tool_calls"]] == ["check_refund_eligibility", "issue_refund"]
     assert tool["role"] == "tool" and tool["tool_name"] == "issue_refund"
     assert json.loads(tool["content"])  # the real tool result was sent back as JSON
